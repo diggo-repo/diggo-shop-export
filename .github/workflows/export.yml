@@ -1,0 +1,60 @@
+# Export del catalogo verso diggo, nel cloud di GitHub (il computer del negozio puo' essere spento).
+# Gira nel repository PRIVATO del negozio, con le chiavi del negozio salvate come secret del SUO repository:
+#   CG_SECRET         la chiave API di Common Ground del negozio (sk-...): diggo non la vede mai
+#   DIGGO_SHOP_TOKEN  il token di caricamento dato da diggo (dse_...): puo' solo mandare a diggo l'export
+# Lo script viene preso a ogni giro dal modello pubblico diggo-repo/diggo-shop-export, ramo "stable" (gli
+# aggiornamenti arrivano da soli). Due giri a settimana: lunedi' e giovedi' mattina. "Run workflow" per lanciarlo a mano.
+name: Export verso diggo
+
+on:
+  schedule:
+    - cron: '23 4 * * 1,4'   # lunedi' e giovedi', 04:23 UTC (5:23 ora italiana d'inverno, 6:23 d'estate)
+  workflow_dispatch:
+    inputs:
+      solo_prova:
+        description: "Solo prova delle chiavi (nessun export)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diggo-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240   # il primo giro chiede i link audio di tutto il catalogo (negozio grande: ~1,5 h)
+    env:
+      DIGGO_WORKDIR: ${{ github.workspace }}/../diggo-work
+    steps:
+      - name: Script diggo (versione stabile)
+        uses: actions/checkout@v4
+        with:
+          repository: diggo-repo/diggo-shop-export
+          ref: stable
+          path: diggo
+          persist-credentials: false
+
+      - name: Memoria dei dischi gia' arricchiti (link audio e copertine)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.DIGGO_WORKDIR }}/audio_registry.json
+          key: diggo-registry-${{ github.run_id }}
+          restore-keys: diggo-registry-
+
+      - name: Prova delle chiavi
+        if: inputs.solo_prova
+        env:
+          CG_SECRET: ${{ secrets.CG_SECRET }}
+          DIGGO_SHOP_TOKEN: ${{ secrets.DIGGO_SHOP_TOKEN }}
+        run: python3 diggo/shop_export.py --check
+
+      - name: Export verso diggo
+        if: ${{ !inputs.solo_prova }}
+        env:
+          CG_SECRET: ${{ secrets.CG_SECRET }}
+          DIGGO_SHOP_TOKEN: ${{ secrets.DIGGO_SHOP_TOKEN }}
+        run: python3 diggo/shop_export.py --max-audio-calls 0
