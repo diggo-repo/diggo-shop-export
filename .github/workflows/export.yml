@@ -25,6 +25,8 @@ concurrency:
 
 jobs:
   export:
+    # nel modello pubblico non gira (niente chiavi): solo nelle copie dei negozi
+    if: github.repository != 'diggo-repo/diggo-shop-export'
     runs-on: ubuntu-latest
     timeout-minutes: 240   # il primo giro chiede i link audio di tutto il catalogo (negozio grande: ~1,5 h)
     env:
