@@ -238,8 +238,11 @@ def needs_audio(entry, today):
         return True
 
 
-def enrich_audio(call, items, max_calls):
-    """Link audio dei dischi che il registro non conosce. Ritorna il registro aggiornato."""
+def enrich_audio(call, items, max_calls, max_minutes=0):
+    """Link audio dei dischi che il registro non conosce. Ritorna il registro aggiornato.
+    max_minutes (17/12/2026): tempo massimo per questa fase. Scaduto, si salva il registro e si carica l'export: i
+    dischi rimasti si chiedono al giro dopo. Su GitHub il giro ha un limite di 4 ore e se viene interrotto la memoria
+    (registro) non si salva: il primo giro di VM (~2.600 chiamate) superava le 4 ore e ripartiva sempre da zero."""
     reg, today = load_registry(), dt.date.today()
     todo = [i for i in items if needs_audio(reg.get(i), today)]
     batches = [todo[i:i + AUDIO_BATCH] for i in range(0, len(todo), AUDIO_BATCH)]
@@ -250,7 +253,13 @@ def enrich_audio(call, items, max_calls):
     # 2/12: nella stessa chiamata anche la copertina (data.images / thumb): niente chiamate in piu'. Serve ai dischi che
     # nell'export non hanno item_image_link (Kagoshima: 108 disponibili senza copertina al 2/12).
     q = "query($ids:[String!]){ items(ids:$ids){ id data { tracklist { position uri } images { uri } thumb } } }"
+    deadline = time.monotonic() + max_minutes * 60 if max_minutes else None
     for n, ids in enumerate(batches, 1):
+        if deadline and time.monotonic() > deadline:
+            save_registry(reg)
+            log(f"Tempo dell'arricchimento finito ({max_minutes:g} min): fatte {n - 1}/{len(batches)} chiamate, "
+                f"i dischi rimasti si chiedono al prossimo giro")
+            break
         got = {str(it["id"]): it for it in (call(q, {"ids": ids})["items"] or [])}
         for i in ids:
             it = got.get(i)
@@ -321,10 +330,10 @@ def add_columns(csv_bytes, reg, member):
     return out.getvalue().encode("utf-8")
 
 
-def enrich(csv_bytes, key, max_audio_calls, max_collection_items, with_collections=False):
+def enrich(csv_bytes, key, max_audio_calls, max_collection_items, with_collections=False, max_minutes=0):
     call = Paced(key)
     items = export_items(csv_bytes)
-    reg = enrich_audio(call, items, max_audio_calls)
+    reg = enrich_audio(call, items, max_audio_calls, max_minutes)
     # 30/11: le collection di diggo restano sulle categorie dell'export (sql/076 annullata): niente chiamate inutili
     member = enrich_collections(call, max_collection_items) if with_collections else {}
     log(f"Arricchimento: {call.calls} chiamate a Common Ground")
@@ -379,6 +388,9 @@ def main():
                     help="chiede anche i dischi delle collection CG (colonna diggo_collections; spento dal 30/11)")
     ap.add_argument("--max-collection-items", type=int, default=3000,
                     help="le collection con piu' dischi di cosi' si saltano (es. Latest Arrivals = tutto l'inventario)")
+    ap.add_argument("--max-enrich-minutes", type=float,
+                    default=float(os.environ.get("DIGGO_MAX_ENRICH_MINUTES") or (120 if os.environ.get("GITHUB_ACTIONS") == "true" else 0)),
+                    help="tempo massimo per link audio e copertine in questo giro (0 = senza limite; su GitHub 120)")
     ap.add_argument("--once-a-day", action="store_true",
                     help="non fa niente se oggi un export da questo Mac e' gia' arrivato a diggo")
     ap.add_argument("--min-hours", type=float, default=0,
@@ -409,7 +421,7 @@ def main():
         if not args.no_enrich:
             try:
                 csv_bytes = enrich(csv_bytes, key, args.max_audio_calls, args.max_collection_items,
-                                   args.with_collections)
+                                   args.with_collections, args.max_enrich_minutes)
             except SystemExit as e:  # l'export vale anche senza arricchimento: si carica comunque
                 log(f"Arricchimento non riuscito ({e}): carico l'export senza le colonne diggo")
         log(f"Copia locale: {keep_local(csv_bytes)}")
