@@ -58,6 +58,12 @@ tutto il catalogo e puo' durare da qualche minuto a un'ora e mezza (negozi grand
 - **Lo script** viene preso a ogni giro dal modello pubblico `diggo-repo/diggo-shop-export` (ramo `stable`): gli
   aggiornamenti di diggo arrivano da soli. Usa la chiave solo per export, link audio e copertine dei tuoi dischi.
 
+## Cosa arriva a diggo
+
+Gli annunci pubblicati e disponibili (dati del disco, prezzo, stock, condizioni, categorie, posizione in magazzino), piu'
+i link delle anteprime audio e le copertine. **Le colonne interne del negozio non partono**: costo, fornitore, commenti
+privati e autore dell'annuncio vengono tolti dallo script prima dell'invio. Nessun dato dei clienti, nessun ordine.
+
 ## Chiamate a Common Ground
 
 Per ogni giro: 1 per avviare l'export, 1 ogni 30 s finche' e' pronto (di solito pochi minuti), 1 per il file;

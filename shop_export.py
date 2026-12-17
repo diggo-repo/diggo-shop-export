@@ -56,6 +56,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+csv.field_size_limit(2**31 - 1)  # descrizioni e tracklist lunghe: il limite standard (128 KB per campo) non basta
 CG_ADMIN = os.environ.get("CG_ADMIN_URL", "https://api-admin.common-ground.io/graphql")  # env solo per i test
 DIGGO_UPLOAD = os.environ.get("DIGGO_UPLOAD_URL", "https://zbrptrllrwebiavqifuv.supabase.co/functions/v1/shop-export-upload")
 UA = "diggo-shop-export/1.0"
@@ -340,6 +341,30 @@ def enrich(csv_bytes, key, max_audio_calls, max_collection_items, with_collectio
     return add_columns(csv_bytes, reg, member)
 
 
+# Colonne interne del negozio che diggo non usa (costo, fornitore, commenti privati, chi ha caricato l'annuncio): si
+# tolgono PRIMA dell'invio (17/12/2026). Confronto per prefisso: copre anche varianti (es. listing_supplier_code).
+PRIVATE_COLUMNS = ("listing_cost", "listing_supplier", "listing_private_comment", "listing_created_by")
+
+
+def strip_private(csv_bytes):
+    """Riscrive il CSV senza le colonne interne del negozio. Se il file non si legge come CSV, lo lascia com'e'."""
+    try:
+        rd = csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig")))
+        header = next(rd)
+    except (UnicodeDecodeError, StopIteration, csv.Error):
+        return csv_bytes
+    keep = [i for i, h in enumerate(header) if not h.strip().lower().startswith(PRIVATE_COLUMNS)]
+    if len(keep) == len(header):
+        return csv_bytes
+    out = io.StringIO()
+    wr = csv.writer(out, quoting=csv.QUOTE_ALL, lineterminator="\n")
+    wr.writerow([header[i] for i in keep])
+    for row in rd:
+        wr.writerow([row[i] if i < len(row) else "" for i in keep])
+    log(f"Tolte {len(header) - len(keep)} colonne interne del negozio (costo, fornitore, commenti privati, autore)")
+    return out.getvalue().encode("utf-8")
+
+
 def upload(csv_bytes, token):
     rows = max(csv_bytes.count(b"\n") - 1, 0)  # righe meno l'intestazione (approssimato: i campi a capo contano)
     gz = gzip.compress(csv_bytes, compresslevel=9)
@@ -429,7 +454,7 @@ def main():
         rows = max(csv_bytes.count(b"\n") - 1, 0)
         log(f"Prova senza caricamento: {rows} righe")
         return
-    upload(csv_bytes, token)
+    upload(strip_private(csv_bytes), token)
     if not args.from_file:
         WORKDIR.mkdir(parents=True, exist_ok=True)
         LAST_OK.write_text(dt.datetime.now().isoformat(timespec="seconds"))
